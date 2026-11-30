@@ -53,6 +53,10 @@ public class GroupManagerConfig
     [Description("关闭时 WholeGroupBan 不可用")]
     public bool EnableWholeBan { get; set; } = false;
 
+    [DisplayName("高危·启用退群/解散")]
+    [Description("关闭时 LeaveGroup 不可用。开启后 AI 能主动退群，群主身份下还能解散群，都不可撤销")]
+    public bool EnableLeaveGroup { get; set; } = false;
+
     // ---- 群公告 / 精华 / 头衔 ----
     [DisplayName("功能·启用群公告")]
     [Description("开启后可发布/读取/删除群公告")]
@@ -252,9 +256,9 @@ public partial class GroupManagerModule(
     {
         XmlHandler handler = new(this)
         {
-            Description = "管群时用：禁言/解禁、改名片、撤回、查成员与群资料、禁言名单、管理员设置、批量禁言踢人、群名、公告、精华、头衔、加群申请、成员变动与操作日志、询问所有者；"
+            Description = "管群时用：禁言/解禁、改名片、撤回、查成员与群资料、禁言名单、管理员设置、批量禁言踢人、群名、公告、精华、头衔、加群申请与被忽略的申请、群荣誉、@全体剩余次数、退群、成员变动与操作日志、询问所有者；"
                 + "高危功能要开关放行。",
-            Explanation = "管理操作需要Bot是群管理员。operatorId 填发起操作的用户QQ号（从消息上下文获取），自主决策填 system。可选功能（踢人/全员禁言/公告/精华/头衔/加群申请）默认关闭，需在模块配置中开启。批量操作沿用同一套权限与高危开关；反刷屏默认关闭且默认只观察不操作。"
+            Explanation = "管理操作需要Bot是群管理员。operatorId 填发起操作的用户QQ号（从消息上下文获取），自主决策填 system。可选功能（踢人/全员禁言/退群/公告/精华/头衔/加群申请）默认关闭，需在模块配置中开启。批量操作沿用同一套权限与高危开关；反刷屏默认关闭且默认只观察不操作。"
         };
         functionCaller.RegisterHandler(handler,
             (Configuration?.DocumentAlwaysResident ?? false) ? DocumentMode.Explicit : DocumentMode.Implicit,
@@ -922,12 +926,12 @@ public partial class GroupManagerModule(
         string groupText = await FormatGroupDisplayAsync(groupId);
         string requesterUin = RequesterUin(request);
         string requesterNick = RequesterNick(request);
+        string flag = JoinRequestFlag(request);
         string comment = GetStringField(request, "message").Trim();
         if (comment.Length == 0)
         {
             comment = "(无验证消息)";
         }
-        string flag = JoinRequestFlag(request);
         string mode = Configuration.JoinRequestMode.Trim().ToLowerInvariant();
         logger.LogInformation("新加群申请：{Group} 用户{Uin}({Nick}) 模式={Mode}", groupText, requesterUin, requesterNick, mode);
 

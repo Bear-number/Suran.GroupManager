@@ -710,12 +710,11 @@ public partial class GroupManagerModule
     }
 
     [XmlFunction(FunctionMode.OneShot)]
-    [Description("审批加群申请：通过或拒绝。flag从加群申请事件或CheckJoinRequests获取。需在插件配置中启用加群申请处理")]
+    [Description("审批加群申请（别人申请进群）：通过或拒绝。flag从申请事件或CheckJoinRequests获取。需在插件配置中启用加群申请处理")]
     public async Task HandleJoinRequest(
         [Description("申请标识 request_flag")] string flag,
         [Description("true通过，false拒绝")] bool approve,
         [Description("拒绝理由（仅拒绝时有效）")] string reason = null,
-        [Description("请求类型，add或invite，默认add")] string subType = "add",
         [Description("发起操作的用户QQ号，自主决策填system")] string operatorId = "system")
     {
         if (Gate(Configuration.EnableJoinRequest, "加群申请"))
@@ -731,7 +730,7 @@ public partial class GroupManagerModule
             JsonObject parameters = new()
             {
                 ["flag"] = flag,
-                ["sub_type"] = subType ?? "add",
+                ["sub_type"] = "add",
                 ["approve"] = approve,
                 ["reason"] = reason ?? ""
             };
@@ -1001,7 +1000,8 @@ public partial class GroupManagerModule
         return pendingRequests;
     }
 
-    // 申请列表的位置分两种：NapCat 与 LLOneBot 回对象、申请在 join_requests，SnowLuma 直接回数组
+    // 申请列表的位置分两种：NapCat 与 LLOneBot 回对象、申请在 join_requests，SnowLuma 直接回数组。
+    // invited_requests（别人邀请Bot入群）不在这里读，那件事归 QChat
     List<JsonElement> ExtractJoinRequests(JsonElement data, string responseText)
     {
         if (data.ValueKind == JsonValueKind.Object

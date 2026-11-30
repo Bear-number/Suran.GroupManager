@@ -1302,6 +1302,192 @@ public partial class GroupManagerModule
     }
 
     // ============================================================
+    // AI 函数：退群、群荣誉、@全体次数、被忽略的申请
+    // ============================================================
+
+    [XmlFunction(FunctionMode.OneShot)]
+    [Description("让机器人退群；isDismiss=true 且机器人是群主时解散该群。不可撤销，调用前先跟用户确认")]
+    public async Task LeaveGroup(
+        [Description("群号")] long groupId,
+        [Description("true=解散（仅群主可用），false=仅退群")] bool isDismiss = false,
+        [Description("发起操作的用户QQ号，自主决策填system")] string operatorId = "system")
+    {
+        if (Gate(Configuration.EnableLeaveGroup, "退群"))
+        {
+            return;
+        }
+        if (GateOperator(operatorId ?? "system"))
+        {
+            return;
+        }
+        try
+        {
+            JsonObject parameters = new()
+            {
+                ["group_id"] = groupId,
+                ["is_dismiss"] = isDismiss
+            };
+            string response = await CallActionAsync("set_group_leave", parameters);
+            ParseActionResponse(response, "退群");
+            LogOperation(isDismiss ? "解散群【高危】" : "退群【高危】", operatorId ?? "system", "", "成功", groupId);
+            groupNameCache.Remove(groupId);
+            interactor.Poke(isDismiss ? "✅ 已解散群 " + groupId : "✅ 已退出群 " + groupId);
+        }
+        catch (Exception operationError)
+        {
+            interactor.Poke("❌ " + operationError.Message);
+        }
+    }
+
+    [XmlFunction(FunctionMode.OneShot)]
+    [Description("查看群荣誉：今日龙王、龙王榜、群聊之火、群聊炽热、冒尖小春笋、快乐源泉。闲聊时提谁最活跃用")]
+    public async Task GetGroupHonor(
+        [Description("群号")] long groupId,
+        [Description("发起操作的用户QQ号，自主决策填system")] string operatorId = "system")
+    {
+        if (GateOperator(operatorId ?? "system"))
+        {
+            return;
+        }
+        try
+        {
+            JsonObject parameters = new()
+            {
+                ["group_id"] = groupId,
+                ["type"] = "all"
+            };
+            string response = await CallActionAsync("get_group_honor_info", parameters);
+            JsonElement data = ParseActionResponse(response, "获取群荣誉");
+
+            List<string> lines = new();
+            if (data.TryGetProperty("current_talkative", out JsonElement talkative) && talkative.ValueKind == JsonValueKind.Object)
+            {
+                long id = GetNumericField(talkative, "user_id");
+                if (id > 0)
+                {
+                    string name = GetStringField(talkative, "nickname");
+                    long days = GetNumericField(talkative, "day_count");
+                    lines.Add("- 今日龙王：" + (name.Length > 0 ? name + "(" + id + ")" : id.ToString())
+                        + (days > 0 ? "，连任 " + days + " 天" : ""));
+                }
+            }
+            AddHonorLine(lines, data, "talkative_list", "龙王榜");
+            AddHonorLine(lines, data, "performer_list", "群聊之火");
+            AddHonorLine(lines, data, "legend_list", "群聊炽热");
+            AddHonorLine(lines, data, "strong_newbie_list", "冒尖小春笋");
+            AddHonorLine(lines, data, "emotion_list", "快乐源泉");
+
+            interactor.Poke(lines.Count == 0 ? "📋 这个群还没有荣誉记录" : "🏆 群荣誉：\n" + string.Join("\n", lines));
+        }
+        catch (Exception operationError)
+        {
+            interactor.Poke("❌ 获取群荣誉失败: " + operationError.Message);
+        }
+    }
+
+    static void AddHonorLine(List<string> lines, JsonElement data, string key, string title)
+    {
+        if (data.TryGetProperty(key, out JsonElement list) == false || list.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+        List<string> names = new();
+        foreach (JsonElement member in list.EnumerateArray().Take(3))
+        {
+            long id = GetNumericField(member, "user_id");
+            if (id == 0)
+            {
+                continue;
+            }
+            string nick = GetStringField(member, "nickname");
+            names.Add(nick.Length > 0 ? nick + "(" + id + ")" : id.ToString());
+        }
+        if (names.Count > 0)
+        {
+            lines.Add("- " + title + "：" + string.Join("、", names));
+        }
+    }
+
+    [XmlFunction(FunctionMode.OneShot)]
+    [Description("查本群还剩几次 @全体（群额度与个人额度分开算）。想在群里 @全体 之前先看会不会失败")]
+    public async Task GetAtAllRemain(
+        [Description("群号")] long groupId,
+        [Description("发起操作的用户QQ号，自主决策填system")] string operatorId = "system")
+    {
+        if (GateOperator(operatorId ?? "system"))
+        {
+            return;
+        }
+        try
+        {
+            JsonObject parameters = new() { ["group_id"] = groupId };
+            string response = await CallActionAsync("get_group_at_all_remain", parameters);
+            JsonElement data = ParseActionResponse(response, "获取@全体剩余次数");
+            bool? canAtAll = TryGetBoolField(data, "can_at_all");
+            string canText = canAtAll == true ? "可以发" : canAtAll == false ? "不可发" : "未知";
+            interactor.Poke("📢 本群 @全体：" + canText
+                + "\n- 群剩余次数：" + GetNumericField(data, "remain_at_all_count_for_group")
+                + "\n- 个人剩余次数：" + GetNumericField(data, "remain_at_all_count_for_uin"));
+        }
+        catch (Exception operationError)
+        {
+            interactor.Poke("❌ 获取@全体剩余次数失败: " + operationError.Message);
+        }
+    }
+
+    [XmlFunction(FunctionMode.OneShot)]
+    [Description("查被系统过滤、CheckJoinRequests 看不到的那批加群申请。怀疑有申请没被处理时用；需在插件配置中启用加群申请处理")]
+    public async Task CheckIgnoredJoinRequests(
+        [Description("发起操作的用户QQ号，自主决策填system")] string operatorId = "system")
+    {
+        if (Gate(Configuration.EnableJoinRequest, "加群申请"))
+        {
+            return;
+        }
+        if (GateOperator(operatorId ?? "system"))
+        {
+            return;
+        }
+        try
+        {
+            string response = await CallActionAsync("get_group_ignore_add_request", new JsonObject());
+            JsonElement data = ParseActionResponse(response, "获取被忽略的加群申请");
+            List<JsonElement> items = new();
+            if (data.ValueKind == JsonValueKind.Array)
+            {
+                items.AddRange(data.EnumerateArray().Select(item => item.Clone()));
+            }
+            else if (data.ValueKind == JsonValueKind.Object
+                && data.TryGetProperty("ignore_add_request", out JsonElement nested)
+                && nested.ValueKind == JsonValueKind.Array)
+            {
+                items.AddRange(nested.EnumerateArray().Select(item => item.Clone()));
+            }
+
+            if (items.Count == 0)
+            {
+                interactor.Poke("📋 没有被忽略的加群申请");
+                return;
+            }
+            List<string> lines = new() { "📋 被忽略的加群申请（共 " + items.Count + " 条）：" };
+            foreach (JsonElement request in items)
+            {
+                string comment = GetStringField(request, "message").Trim();
+                lines.Add("- 群" + GetStringField(request, "group_id") + " | "
+                    + RequesterNick(request) + "(" + RequesterUin(request) + ")"
+                    + "\n  验证消息：" + (comment.Length > 0 ? comment : "(无验证消息)")
+                    + "\n  request_flag=" + JoinRequestFlag(request));
+            }
+            lines.Add("使用 HandleJoinRequest 并传入对应 request_flag 来通过或拒绝。");
+            interactor.Poke(ClampText(string.Join("\n", lines), 2000));
+        }
+        catch (Exception operationError)
+        {
+            interactor.Poke("❌ 获取被忽略的加群申请失败: " + operationError.Message);
+        }
+    }
+
+    // ============================================================
     // 小工具
     // ============================================================
 
