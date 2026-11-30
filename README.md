@@ -33,6 +33,7 @@
 | 权限·记录操作日志 | `LogOperations` | 所有群管操作写入日志，便于追溯 | `true` |
 | 高危·启用踢出成员 | `EnableKick` | 关闭时 KickMember 不可用 | `false` |
 | 高危·启用全员禁言 | `EnableWholeBan` | 关闭时 WholeGroupBan 不可用 | `false` |
+| 高危·启用退群/解散 | `EnableLeaveGroup` | 关闭时 LeaveGroup 不可用。开启后 AI 能主动退群，群主身份下还能解散群，都不可撤销 | `false` |
 | 功能·启用群公告 | `EnableGroupNotice` | 开启后可发布/读取/删除群公告 | `false` |
 | 功能·启用精华消息 | `EnableEssence` | 开启后可设置/取消/查看精华消息 | `false` |
 | 功能·启用专属头衔 | `EnableSpecialTitle` | 开启后可设置专属头衔。注意QQ限制仅群主可设，Bot只是管理员时操作会失败 | `false` |
