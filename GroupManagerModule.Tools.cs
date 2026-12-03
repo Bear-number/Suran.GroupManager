@@ -156,6 +156,7 @@ public partial class GroupManagerModule
             JsonObject parameters = new() { ["group_id"] = groupId };
             string response = await CallActionAsync("get_group_member_list", parameters);
             JsonElement members = ParseActionResponse(response, "获取成员列表");
+            CacheRolesFromMembers(groupId, members);
             string filteredKeyword = (keyword ?? "").Trim();
             List<JsonElement> matchedMembers = new();
             foreach (JsonElement member in members.EnumerateArray())
@@ -175,7 +176,7 @@ public partial class GroupManagerModule
             List<string> previewLines = new();
             foreach (JsonElement member in matchedMembers.Take(10))
             {
-                previewLines.Add(FormatMemberBrief(member));
+                previewLines.Add(FormatMemberBrief(member, true));
             }
             string moreText = total > 10 ? "\n... 等共 " + total + " 人" : "";
             string header = filteredKeyword.Length > 0
@@ -212,6 +213,7 @@ public partial class GroupManagerModule
                 JsonObject listParameters = new() { ["group_id"] = groupId };
                 string listResponse = await CallActionAsync("get_group_member_list", listParameters);
                 JsonElement members = ParseActionResponse(listResponse, "查找群成员");
+                CacheRolesFromMembers(groupId, members);
                 List<JsonElement> matchedMembers = new();
                 foreach (JsonElement member in members.EnumerateArray())
                 {
@@ -233,7 +235,7 @@ public partial class GroupManagerModule
                     };
                     foreach (JsonElement member in matchedMembers.Take(10))
                     {
-                        candidateLines.Add("- " + FormatMemberBrief(member));
+                        candidateLines.Add("- " + FormatMemberBrief(member, true));
                     }
                     interactor.Poke(string.Join("\n", candidateLines));
                     return;
@@ -787,13 +789,21 @@ public partial class GroupManagerModule
             || GetStringField(member, "title").ToLowerInvariant().Contains(lowerKeyword);
     }
 
-    // 成员简表一行：名片(QQ号) 或 昵称(QQ号)，可选附带专属头衔
-    string FormatMemberBrief(JsonElement member)
+    // 成员简表一行：名片(QQ号) 或 昵称(QQ号)，可选附带专属头衔；withRole 时前面标「群主」「管理员」
+    string FormatMemberBrief(JsonElement member, bool withRole = false)
     {
         string userId = GetStringField(member, "user_id");
         string card = GetStringField(member, "card").Trim();
         string nickname = GetStringField(member, "nickname").Trim();
         string display = card.Length > 0 ? card + "(" + userId + ")" : nickname + "(" + userId + ")";
+        if (withRole)
+        {
+            string roleLabel = RoleLabel(NormalizeRole(GetStringField(member, "role")));
+            if (roleLabel.Length > 0)
+            {
+                display = roleLabel + " " + display;
+            }
+        }
         if (Configuration.ShowTitleInQuery)
         {
             string title = GetStringField(member, "title").Trim();

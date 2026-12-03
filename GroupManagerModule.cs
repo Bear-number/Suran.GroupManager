@@ -79,6 +79,10 @@ public class GroupManagerConfig
     [Description("有人退群/被踢时告知AI（注入对话）")]
     public bool EnablePresenceNotice { get; set; } = false;
 
+    [DisplayName("感知·启用管理员变动")]
+    [Description("有人被设为管理员或被撤销时告知AI（注入对话）；记录受「成员变动·记录」控制")]
+    public bool EnableAdminChangeNotice { get; set; } = false;
+
     [DisplayName("感知·启用入群欢迎")]
     [Description("新人入群时自动发欢迎语")]
     public bool EnableWelcome { get; set; } = false;
@@ -106,7 +110,7 @@ public class GroupManagerConfig
     public bool MemberChangeLog { get; set; } = true;
 
     [DisplayName("反刷屏·启用")]
-    [Description("默认关。开启后按重复阈值/关键词/链接检查群消息；动作默认 observe，只写日志不改群")]
+    [Description("默认关。开启后按重复阈值/关键词/链接检查群消息，群主与管理员不参与检查；动作默认 observe，只写日志不改群")]
     public bool AntiSpamEnabled { get; set; } = false;
 
     [DisplayName("反刷屏·群号")]
@@ -244,6 +248,9 @@ public partial class GroupManagerModule(
     readonly List<string> seenJoinRequestKeys = new();
     bool joinBaselineRecorded;
     readonly Dictionary<long, string> groupNameCache = new();
+    // 群成员身份 owner/admin/member：消息事件的 sender.role、成员查询、管理员变动通知都往这里写
+    readonly ConcurrentDictionary<(long GroupId, long UserId), string> memberRoleCache = new();
+    const int MaxCachedRoles = 5000;
     // 协议端压根没实现 get_group_system_msg（回 1404）时置位，轮询就此停掉，不再每轮重复报同一句话
     bool joinPollUnsupported;
     bool adminCheckStarted;
@@ -256,9 +263,9 @@ public partial class GroupManagerModule(
     {
         XmlHandler handler = new(this)
         {
-            Description = "管群时用：禁言/解禁、改名片、撤回、查成员与群资料、禁言名单、管理员设置、批量禁言踢人、群名、公告、精华、头衔、加群申请与被忽略的申请、群荣誉、@全体剩余次数、退群、成员变动与操作日志、询问所有者；"
+            Description = "管群时用：禁言/解禁、改名片、撤回、查成员与群资料、禁言名单、管理员设置、批量禁言踢人、群名、公告、精华、头衔、加群申请与被忽略的申请、群荣誉、@全体剩余次数、退群、成员与管理员变动感知、操作日志、询问所有者；"
                 + "高危功能要开关放行。",
-            Explanation = "管理操作需要Bot是群管理员。operatorId 填发起操作的用户QQ号（从消息上下文获取），自主决策填 system。可选功能（踢人/全员禁言/退群/公告/精华/头衔/加群申请）默认关闭，需在模块配置中开启。批量操作沿用同一套权限与高危开关；反刷屏默认关闭且默认只观察不操作。"
+            Explanation = "管理操作需要Bot是群管理员。operatorId 填发起操作的用户QQ号（从消息上下文获取），自主决策填 system。可选功能（踢人/全员禁言/退群/公告/精华/头衔/加群申请）默认关闭，需在模块配置中开启。批量操作沿用同一套权限与高危开关；反刷屏默认关闭且默认只观察不操作，群主与管理员不参与检查。"
         };
         functionCaller.RegisterHandler(handler,
             (Configuration?.DocumentAlwaysResident ?? false) ? DocumentMode.Explicit : DocumentMode.Implicit,
@@ -326,6 +333,7 @@ public partial class GroupManagerModule(
         joinBaselineRecorded = false;
         joinPollUnsupported = false;
         groupNameCache.Clear();
+        memberRoleCache.Clear();
         providerName = "";
         messageCache.Clear();
         spamWindows.Clear();
@@ -377,7 +385,7 @@ public partial class GroupManagerModule(
             return;
         }
         string noticeKind = noticeType.GetString() ?? "";
-        if (noticeKind != "group_increase" && noticeKind != "group_decrease")
+        if (noticeKind != "group_increase" && noticeKind != "group_decrease" && noticeKind != "group_admin")
         {
             return;
         }
@@ -395,6 +403,10 @@ public partial class GroupManagerModule(
             if (noticeKind == "group_increase")
             {
                 await HandleGroupIncreaseAsync(notice);
+            }
+            else if (noticeKind == "group_admin")
+            {
+                await HandleGroupAdminAsync(notice);
             }
             else
             {
@@ -663,13 +675,16 @@ public partial class GroupManagerModule(
         string text;
         if (subType == "kick_me")
         {
-            string operatorDisplay = await FormatUserDisplayAsync(groupId, operatorId);
-            text = "⚠️ 你被管理员 " + operatorDisplay + " 踢出了 " + groupText;
+            string operatorDisplay = await FormatUserDisplayWithRoleAsync(groupId, operatorId);
+            text = "⚠️ 你被" + operatorDisplay + " 踢出了 " + groupText;
         }
         else if (subType == "kick")
         {
-            string operatorDisplay = await FormatUserDisplayAsync(groupId, operatorId);
-            text = "成员 " + userDisplay + " 被 " + operatorDisplay + " 踢出了 " + groupText;
+            string operatorDisplay = await FormatUserDisplayWithRoleAsync(groupId, operatorId);
+            // 被踢的人可能已经查不到成员信息，身份只认缓存
+            string kickedLabel = TryGetCachedRole(groupId, userId, out string kickedRole) ? RoleLabel(kickedRole) : "";
+            text = (kickedLabel.Length > 0 ? kickedLabel : "成员") + " " + userDisplay
+                + " 被 " + operatorDisplay + " 踢出了 " + groupText;
         }
         else
         {
@@ -679,14 +694,37 @@ public partial class GroupManagerModule(
         LogOperation("退群感知", "system", userId.ToString(), text);
     }
 
-    async Task<string> FormatUserDisplayAsync(long groupId, long userId)
+    async Task HandleGroupAdminAsync(JsonElement notice)
     {
-        if (userId == 0)
+        long groupId = notice.TryGetProperty("group_id", out JsonElement groupElement) ? groupElement.GetInt64() : 0;
+        long userId = notice.TryGetProperty("user_id", out JsonElement userElement) ? userElement.GetInt64() : 0;
+        long operatorId = notice.TryGetProperty("operator_id", out JsonElement operatorElement) ? operatorElement.GetInt64() : 0;
+        string subType = notice.TryGetProperty("sub_type", out JsonElement subElement) && subElement.ValueKind == JsonValueKind.String
+            ? subElement.GetString() ?? ""
+            : "";
+        if (groupId == 0 || userId == 0 || (subType != "set" && subType != "unset"))
         {
-            return "未知用户";
+            return;
         }
+
+        bool becameAdmin = subType == "set";
+        CacheMemberRole(groupId, userId, becameAdmin ? "admin" : "member");
         string nickname = await LookupNicknameAsync(groupId, userId);
-        return nickname.Length > 0 ? nickname + "(" + userId + ")" : userId.ToString();
+        AppendMemberChange(groupId, userId, nickname, becameAdmin ? "admin_set" : "admin_unset", operatorId);
+
+        if (Configuration.EnableAdminChangeNotice == false)
+        {
+            return;
+        }
+
+        string display = nickname.Length > 0 ? nickname + "(" + userId + ")" : userId.ToString();
+        string actionText = becameAdmin ? "设为管理员" : "撤销管理员";
+        string who = operatorId > 0 && operatorId != userId
+            ? "被" + await FormatUserDisplayWithRoleAsync(groupId, operatorId) + " " + actionText
+            : "被" + actionText;
+        string groupText = await FormatGroupDisplayAsync(groupId);
+        interactor.Poke("成员 " + display + " " + who + "（" + groupText + "）");
+        LogOperation("管理员变动", "system", userId.ToString(), becameAdmin ? "设管理员" : "撤管理员", groupId);
     }
 
     // 昵称查询双通道：get_stranger_info 失败时转 get_group_member_info（部分协议端不开放前者）

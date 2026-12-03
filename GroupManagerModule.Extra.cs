@@ -128,6 +128,119 @@ public partial class GroupManagerModule
     }
 
     // ============================================================
+    // 群成员身份：owner / admin / member
+    // ============================================================
+
+    static string NormalizeRole(string role)
+    {
+        return (role ?? "").Trim().ToLowerInvariant() switch
+        {
+            "owner" => "owner",
+            "admin" => "admin",
+            "member" => "member",
+            _ => ""
+        };
+    }
+
+    static string RoleLabel(string role)
+    {
+        return role switch
+        {
+            "owner" => "群主",
+            "admin" => "管理员",
+            _ => ""
+        };
+    }
+
+    static string ReadSenderRole(JsonElement message)
+    {
+        return message.TryGetProperty("sender", out JsonElement sender) && sender.ValueKind == JsonValueKind.Object
+            ? GetStringField(sender, "role")
+            : "";
+    }
+
+    void CacheMemberRole(long groupId, long userId, string role)
+    {
+        string normalized = NormalizeRole(role);
+        if (normalized.Length == 0 || groupId == 0 || userId == 0)
+        {
+            return;
+        }
+        if (memberRoleCache.Count >= MaxCachedRoles)
+        {
+            memberRoleCache.Clear();
+        }
+        memberRoleCache[(groupId, userId)] = normalized;
+    }
+
+    bool TryGetCachedRole(long groupId, long userId, out string role)
+    {
+        if (memberRoleCache.TryGetValue((groupId, userId), out string cached) && cached.Length > 0)
+        {
+            role = cached;
+            return true;
+        }
+        role = "";
+        return false;
+    }
+
+    // 缓存没有才查一次 get_group_member_info；协议端不回 role 就当未知，不猜
+    async Task<string> LookupRoleAsync(long groupId, long userId)
+    {
+        if (groupId == 0 || userId == 0)
+        {
+            return "";
+        }
+        if (TryGetCachedRole(groupId, userId, out string cached))
+        {
+            return cached;
+        }
+        try
+        {
+            JsonObject parameters = new() { ["group_id"] = groupId, ["user_id"] = userId };
+            string response = await CallActionAsync("get_group_member_info", parameters);
+            JsonElement data = ParseActionResponse(response, "查询成员身份");
+            string role = NormalizeRole(GetStringField(data, "role"));
+            if (role.Length > 0)
+            {
+                CacheMemberRole(groupId, userId, role);
+            }
+            return role;
+        }
+        catch (Exception roleError)
+        {
+            logger.LogInformation("[群管] 群 {Group} 成员 {User} 身份查询失败：{Message}", groupId, userId, roleError.Message);
+            return "";
+        }
+    }
+
+    // 成员列表一次回全部人的 role，顺手把缓存填满，后面查身份就不用再发请求
+    void CacheRolesFromMembers(long groupId, JsonElement members)
+    {
+        if (members.ValueKind != JsonValueKind.Array || groupId == 0)
+        {
+            return;
+        }
+        foreach (JsonElement member in members.EnumerateArray())
+        {
+            CacheMemberRole(groupId, GetNumericField(member, "user_id"), GetStringField(member, "role"));
+        }
+    }
+
+    // 「群主 老王(456)」这种写法；查不到身份只写名字
+    async Task<string> FormatUserDisplayWithRoleAsync(long groupId, long userId)
+    {
+        if (userId == 0)
+        {
+            return "未知用户";
+        }
+        string nickname = await LookupNicknameAsync(groupId, userId);
+        string display = nickname.Length > 0 ? nickname + "(" + userId + ")" : userId.ToString();
+        string label = RoleLabel(await LookupRoleAsync(groupId, userId));
+        return label.Length > 0 ? label + " " + display : display;
+    }
+
+    // ============================================================
     // 入群欢迎增强
     // ============================================================
 
@@ -220,10 +333,23 @@ public partial class GroupManagerModule
                 return;
             }
 
+            // 身份先用消息自带的 sender.role，省一次请求；拿不到留空，后面按需查
+            string senderRole = NormalizeRole(ReadSenderRole(message));
+            if (senderRole.Length > 0)
+            {
+                CacheMemberRole(groupId, userId, senderRole);
+            }
+
             string messageId = GetMessageId(message);
             if (messageId.Length > 0)
             {
                 CacheRecentMessage(groupId, messageId, userId, GetNumericField(message, "time"));
+            }
+
+            // 群主和管理员不参与反刷屏，避免把管理自己禁言或撤回
+            if (senderRole is "owner" or "admin")
+            {
+                return;
             }
 
             if (Configuration.AntiSpamEnabled == false || ShouldSkipAntiSpamGroup(groupId))
@@ -517,6 +643,7 @@ public partial class GroupManagerModule
                 JsonObject listParameters = new() { ["group_id"] = groupId };
                 string listResponse = await CallActionAsync("get_group_member_list", listParameters);
                 JsonElement members = ParseActionResponse(listResponse, "获取成员列表");
+                CacheRolesFromMembers(groupId, members);
                 foreach (JsonElement member in members.EnumerateArray())
                 {
                     listedMembers++;
@@ -1535,6 +1662,8 @@ public partial class GroupManagerModule
             "join" => "入群",
             "leave" => "退群",
             "kick" => "被踢",
+            "admin_set" => "被设为管理员",
+            "admin_unset" => "被撤销管理员",
             _ => changeType.Length > 0 ? changeType : "未知"
         };
     }
