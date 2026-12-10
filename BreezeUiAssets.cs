@@ -1,4 +1,4 @@
-namespace Suran.GroupManager;
+﻿namespace Suran.GroupManager;
 
 /// <summary>BreezeTTS 的 br-* 组件样式（从 QChatUiAssets 的 breeze-radio.css 提取，设置页用到的部分）。</summary>
 internal static class BreezeUiAssets
@@ -981,6 +981,25 @@ internal static class BreezeUiAssets
 
 .br-page.br-motion-off .br-hero::before { transform: none; }
 
+
+/* SURAN-PANEL-HEADING */
+.br-page .br-panel-header .br-kicker {
+  color: var(--br-ink);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  text-transform: none;
+}
+
+.br-page .br-panel-header .br-kicker::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  background: var(--br-accent);
+  opacity: 1;
+  clip-path: polygon(50% 0, 58% 42%, 100% 50%, 58% 58%, 50% 100%, 42% 58%, 0 50%, 42% 42%);
+}
 
 """;
 }
