@@ -156,7 +156,7 @@ public static class SuranUiKit
         b.CloseElement();
 
         b.OpenElement(i++, "div");
-        b.AddAttribute(i++, "style", "display:flex;gap:8px;flex-wrap:wrap;margin-top:16px;");
+        b.AddAttribute(i++, "class", "br-hero-actions");
 
         b.OpenElement(i++, "button");
         b.AddAttribute(i++, "type", "button");
@@ -291,8 +291,8 @@ public static class SuranUiKit
             b.AddAttribute(i++, "class", "br-panel");
             b.OpenElement(i++, "div");
             b.AddAttribute(i++, "class", "br-panel-header");
-            b.OpenElement(i++, "p");
-            b.AddAttribute(i++, "class", "br-kicker");
+            b.OpenElement(i++, "h3");
+            b.AddAttribute(i++, "class", "br-panel-title");
             b.AddContent(i++, group.Key);
             b.CloseElement();
             b.CloseElement();
@@ -318,11 +318,9 @@ public static class SuranUiKit
             && field.Prop.GetCustomAttribute<UiTextAreaAttribute>() != null;
 
         b.OpenElement(i++, "div");
-        b.AddAttribute(i++, "class", "su-field");
+        b.AddAttribute(i++, "class", "br-field");
 
-        b.OpenElement(i++, "p");
-        b.AddAttribute(i++, "class", "br-kicker");
-        b.AddAttribute(i++, "style", "margin:12px 0 0;");
+        b.OpenElement(i++, "label");
         b.AddContent(i++, field.Label);
         b.CloseElement();
 
@@ -491,8 +489,8 @@ public static class SuranUiKit
         b.AddAttribute(i++, "class", "br-panel");
         b.OpenElement(i++, "div");
         b.AddAttribute(i++, "class", "br-panel-header");
-        b.OpenElement(i++, "p");
-        b.AddAttribute(i++, "class", "br-kicker");
+        b.OpenElement(i++, "h3");
+        b.AddAttribute(i++, "class", "br-panel-title");
         b.AddContent(i++, "快捷操作");
         b.CloseElement();
         b.CloseElement();
@@ -555,12 +553,12 @@ public static class SuranUiKit
         .su-cell{padding:9px 12px;border-radius:10px;background:var(--br-surface);border:1px solid var(--br-line);}
         .su-cell-label{font-size:10.5px;color:var(--br-dim);}
         .su-cell-value{font-size:12.5px;font-weight:700;color:var(--br-ink);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-        .su-cell-ok .su-cell-value{color:#0f8a5f;}
+        .su-cell-ok .su-cell-value{color:var(--br-accent);}
         .su-cell-bad .su-cell-value{color:var(--br-danger);}
         .su-cell-warn .su-cell-value{color:var(--br-warn);}
         .su-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;}
         .su-result{white-space:pre-wrap;word-break:break-word;max-height:340px;overflow:auto;margin:10px 0 0;padding:10px 12px;border-radius:10px;background:var(--br-field);border:1px solid var(--br-line-soft);font-size:11.5px;line-height:1.65;color:var(--br-ink);font-family:inherit;}
-        .su-field .br-input,.su-field .br-textarea{margin-top:6px;}
+        .br-page .br-panel .br-field + .br-field{margin-top:10px;}
         .br-page .br-kicker{text-transform:none;}
         .br-page .br-panel-title{font-size:15px;}
         /* 紧凑模式也显示票根，和 EgoBrowser / QQ 工作台一致 */
@@ -583,7 +581,7 @@ public static class SuranUiKit
           --br-hero-bg:#241a2a;--br-hero-ink:#f7ecf3;--br-hero-wash:30,22,36;
           --br-scheme:dark;
         }
-        .br-page[data-theme="dark"] .su-cell-ok .su-cell-value{color:#6be0a8;}
+        .br-page[data-theme="dark"] .su-cell-ok .su-cell-value{color:var(--br-accent);}
 """);
         b.CloseElement();
     }
