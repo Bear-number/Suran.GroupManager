@@ -1,7 +1,6 @@
 {
   "Version": "5.2.5",
   "Dependencies": {
-    "Alife.Function.FunctionCaller": "",
-    "Suran.QChat": ""
+    "Alife.Function.FunctionCaller": ""
   }
 }
