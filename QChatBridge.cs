@@ -73,12 +73,19 @@ static class QChatBridge
     {
         MethodInfo method = client.GetType()
             .GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .FirstOrDefault(m => m.Name == "CallActionAsync" && m.IsGenericMethodDefinition && m.GetParameters().Length == 2)
+            .FirstOrDefault(m => m.Name == "CallActionAsync" && m.IsGenericMethodDefinition && m.GetParameters().Length >= 2)
             ?? throw new InvalidOperationException("QQ 聊天连接没有 CallActionAsync");
         object? taskObject;
         try
         {
-            taskObject = method.MakeGenericMethod(typeof(T)).Invoke(client, new object?[] { action, parameters });
+            MethodInfo generic = method.MakeGenericMethod(typeof(T));
+            ParameterInfo[] genericParameters = generic.GetParameters();
+            object?[] arguments = new object?[genericParameters.Length];
+            arguments[0] = action;
+            arguments[1] = parameters;
+            for (int index = 2; index < genericParameters.Length; index++)
+                arguments[index] = genericParameters[index].HasDefaultValue ? genericParameters[index].DefaultValue : Type.Missing;
+            taskObject = generic.Invoke(client, arguments);
         }
         catch (TargetInvocationException invocationError) when (invocationError.InnerException != null)
         {
