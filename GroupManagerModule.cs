@@ -161,10 +161,66 @@ public class GroupManagerConfig
 public partial class GroupManagerModule(
     XmlFunctionCaller functionCaller,
     ILogger<GroupManagerModule> logger,
-    Interactor<GroupManagerModule> interactor
-) : ChatBehaviour, IConfigurable<GroupManagerConfig>
+    Interactor<GroupManagerModule> interactor,
+    ConfigurationSystem configurationSystem) : ChatBehaviour, IConfigurable<GroupManagerConfig>
 {
-    public GroupManagerConfig Configuration { get; set; } = null!;
+    GroupManagerConfig configuration = null!;
+    public GroupManagerConfig Configuration
+    {
+        get => configuration;
+        set
+        {
+            configuration = value;
+            ApplyDocumentMode();
+            if (started && configuration?.AutoCheckAdmin == true)
+                StartAdminCheck();
+        }
+    }
+
+    bool started;
+    XmlHandler? handler;
+    bool handlerResident;
+
+    /// <summary>设置页保存后切换文档注入方式（常驻 / 隐式），不用重载插件。</summary>
+    void ApplyDocumentMode()
+    {
+        if (handler == null)
+            return;
+        bool resident = configuration?.DocumentAlwaysResident ?? false;
+        if (resident == handlerResident)
+            return;
+        handlerResident = resident;
+        functionCaller.UnregisterHandler(handler);
+        if (resident)
+        {
+            functionCaller.RegisterHandler(handler, DocumentMode.Explicit, cancellationToken: DestroyCancellationToken);
+        }
+        else
+        {
+            var all = functionCaller.HandlerTable.GetAllHandlers();
+            for (int i = all.Count - 1; i >= 0; i--)
+            {
+                if (all[i].Name == handler.Name + "_Trigger")
+                    functionCaller.HandlerTable.Unregister(all[i]);
+            }
+            functionCaller.RegisterHandler(handler, DocumentMode.Implicit, cancellationToken: DestroyCancellationToken);
+        }
+    }
+
+    /// <summary>保存配置（设置页「保存并生效」）。</summary>
+    public void ApplyConfigAndSave(GroupManagerConfig config)
+    {
+        if (config != null)
+            Configuration = config;
+        try
+        {
+            configurationSystem.SetConfiguration(typeof(GroupManagerModule), Configuration, Character?.StorageKey ?? "");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "配置保存失败");
+        }
+    }
 
     /// <summary>
     /// 只读 QQ 聊天插件的配置取第一个账号地址，用于日志说明共用哪条连接；连接本身由 QQ 聊天插件建立。
@@ -270,7 +326,7 @@ public partial class GroupManagerModule(
 
     protected override Task OnAwake()
     {
-        XmlHandler handler = new(this)
+        handler = new(this)
         {
             Description = "管群时用：禁言/解禁、改名片、撤回、查成员与群资料、禁言名单、管理员设置、批量禁言踢人、群名、公告、精华、头衔、加群申请与被忽略的申请、群荣誉、@全体剩余次数、退群、成员与管理员变动感知、操作日志、询问所有者；"
                 + "高危功能要开关放行。",
@@ -279,6 +335,7 @@ public partial class GroupManagerModule(
         functionCaller.RegisterHandler(handler,
             (Configuration?.DocumentAlwaysResident ?? false) ? DocumentMode.Explicit : DocumentMode.Implicit,
             cancellationToken: DestroyCancellationToken);
+        handlerResident = Configuration?.DocumentAlwaysResident ?? false;
         return Task.CompletedTask;
     }
 
@@ -296,6 +353,7 @@ public partial class GroupManagerModule(
         }
         logger.LogInformation("群聊管家已启动，管理员列表 {AdminList}，AI自主执行 {Autonomous}",
             Configuration.AdminList, Configuration.AllowAiAutonomous);
+        started = true;
         return Task.CompletedTask;
     }
 
